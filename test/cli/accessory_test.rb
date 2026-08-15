@@ -273,6 +273,38 @@ class CliAccessoryTest < CliTestCase
     end
   end
 
+  test "boot with custom ssl certificate" do
+    Kamal::Cli::Accessory.any_instance.expects(:directories).with("grafana")
+    Kamal::Cli::Accessory.any_instance.expects(:upload).with("grafana")
+    Kamal::Configuration::Proxy.any_instance.stubs(:certificate_pem_content).returns("CERTIFICATE CONTENT")
+    Kamal::Configuration::Proxy.any_instance.stubs(:private_key_pem_content).returns("PRIVATE KEY CONTENT")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info)
+      .with { |*args| args[1] == :container }.returns("abcdef123")
+
+    stdouted { Kamal::Cli::Accessory.start([ "boot", "grafana", "-c", "test/fixtures/deploy_with_accessory_ssl.yml" ]) }.tap do |output|
+      assert_match "Writing SSL certificates for grafana on 1.1.1.1", output
+      assert_match "mkdir -p .kamal/proxy/apps-config/app/tls/grafana", output
+      assert_match "Uploading \"CERTIFICATE CONTENT\" to .kamal/proxy/apps-config/app/tls/grafana/cert.pem", output
+      assert_match "Uploading \"PRIVATE KEY CONTENT\" to .kamal/proxy/apps-config/app/tls/grafana/key.pem", output
+      assert_match "--tls-certificate-path=\"/home/kamal-proxy/.apps-config/app/tls/grafana/cert.pem\"", output
+      assert_match "--tls-private-key-path=\"/home/kamal-proxy/.apps-config/app/tls/grafana/key.pem\"", output
+    end
+  end
+
+  test "start with custom ssl certificate" do
+    Kamal::Configuration::Proxy.any_instance.stubs(:certificate_pem_content).returns("CERTIFICATE CONTENT")
+    Kamal::Configuration::Proxy.any_instance.stubs(:private_key_pem_content).returns("PRIVATE KEY CONTENT")
+    SSHKit::Backend::Abstract.any_instance.stubs(:capture_with_info).returns("abcdef123")
+
+    stdouted { Kamal::Cli::Accessory.start([ "start", "grafana", "-c", "test/fixtures/deploy_with_accessory_ssl.yml" ]) }.tap do |output|
+      assert_match "Writing SSL certificates for grafana on 1.1.1.1", output
+      assert_match "mkdir -p .kamal/proxy/apps-config/app/tls/grafana", output
+      assert_match "Uploading \"CERTIFICATE CONTENT\" to .kamal/proxy/apps-config/app/tls/grafana/cert.pem", output
+      assert_match "Uploading \"PRIVATE KEY CONTENT\" to .kamal/proxy/apps-config/app/tls/grafana/key.pem", output
+    end
+  end
+
   private
     def run_command(*command)
       stdouted { Kamal::Cli::Accessory.start([ *command, "-c", "test/fixtures/deploy_with_accessories_with_different_registries.yml" ]) }

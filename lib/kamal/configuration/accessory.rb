@@ -132,6 +132,7 @@ class Kamal::Configuration::Accessory
         config: config,
         proxy_config: accessory_config["proxy"],
         context: "accessories/#{name}/proxy",
+        role_name: name,
         secrets: config.secrets
     end
 

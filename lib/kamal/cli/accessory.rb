@@ -31,6 +31,7 @@ class Kamal::Cli::Accessory < Kamal::Cli::Base
             execute *accessory.run(host: host)
 
             if accessory.running_proxy?
+              Kamal::Cli::Accessory::SslCertificates.new(host, accessory, self).run
               target = capture_with_info(*accessory.container_id_for(container_name: accessory.service_name, only_running: true)).strip
               execute *accessory.deploy(target: target)
             end
@@ -97,6 +98,7 @@ class Kamal::Cli::Accessory < Kamal::Cli::Base
           execute *KAMAL.auditor.record("Started #{name} accessory"), verbosity: :debug
           execute *accessory.start
           if accessory.running_proxy?
+            Kamal::Cli::Accessory::SslCertificates.new(host, accessory, self).run
             target = capture_with_info(*accessory.container_id_for(container_name: accessory.service_name, only_running: true)).strip
             execute *accessory.deploy(target: target)
           end
