@@ -10,6 +10,29 @@ class CliAppTest < CliTestCase
     end
   end
 
+  test "boot through main names the subcommand to hooks and the output loggers" do
+    stub_running
+    Kamal::Commands::Hook.any_instance.stubs(:hook_exists?).returns(true)
+
+    hook_env = {}
+    SSHKit::Backend::Abstract.any_instance.stubs(:execute).with do |*args|
+      hook_env[args.first] = ENV.slice("KAMAL_COMMAND", "KAMAL_SUBCOMMAND") if args.first.to_s.start_with?(".kamal/hooks/")
+      true
+    end
+
+    modifications = []
+    subscriber = ActiveSupport::Notifications.subscribe("modify.kamal") do |*, payload|
+      modifications << payload.slice(:command, :subcommand)
+    end
+
+    stdouted { Kamal::Cli::Main.start([ "app", "boot", "-c", "test/fixtures/deploy_with_accessories.yml", "--hosts", "1.1.1.1" ]) }
+
+    assert_equal({ "KAMAL_COMMAND" => "app", "KAMAL_SUBCOMMAND" => "boot" }, hook_env[".kamal/hooks/pre-app-boot"])
+    assert_equal [ { command: "app", subcommand: "boot" } ], modifications
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber) if subscriber
+  end
+
   test "boot will rename if same version is already running" do
     Object.any_instance.stubs(:sleep)
     run_command("details") # Preheat Kamal const
@@ -304,12 +327,16 @@ class CliAppTest < CliTestCase
   end
 
   test "remove" do
+    Kamal::Commands::Hook.any_instance.stubs(:hook_exists?).returns(true)
+
     run_command("remove").tap do |output|
+      assert_hook_ran "pre-app-remove", output
       assert_match "sh -c 'docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting --filter ancestor=$(docker image ls --filter reference=dhh/app:latest --format '\\''{{.ID}}'\\'') ; docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting' | head -1 | xargs docker stop", output
       assert_match "docker container prune --force --filter label=service=app", output
       assert_match "docker image prune --all --force --filter label=service=app", output
       assert_match "rm -r .kamal/apps/app on 1.1.1.1", output
       assert_match "rm -r .kamal/proxy/apps-config/app on 1.1.1.1", output
+      assert_hook_ran "post-app-remove", output
     end
   end
 
@@ -362,8 +389,25 @@ class CliAppTest < CliTestCase
 
   test "exec" do
     run_command("exec", "ruby -v").tap do |output|
-      assert_match "docker login -u [REDACTED] -p [REDACTED]", output
+      assert_match "docker login -u [REDACTED] --password-stdin < /registry-password", output
       assert_match %r{docker run --rm --name app-web-exec-latest-[0-9a-f]{6} --network kamal --env-file .kamal/apps/app/env/roles/web.env --log-opt max-size="10m" dhh/app:latest ruby -v}, output
+    end
+  end
+
+  test "exec through main runs the pre-connect hook" do
+    Kamal::Commands::Hook.any_instance.stubs(:hook_exists?).returns(true)
+
+    run_command_through_main("exec", "ruby -v").tap do |output|
+      assert_hook_ran "pre-connect", output
+    end
+  end
+
+  test "exec through main with skip hooks does not run the pre-connect hook" do
+    Kamal::Commands::Hook.any_instance.stubs(:hook_exists?).returns(true)
+
+    run_command_through_main("exec", "--skip-hooks", "ruby -v").tap do |output|
+      assert_no_match "/usr/bin/env .kamal/hooks/pre-connect", output
+      assert_match %r{docker run --rm --name app-web-exec-latest-[0-9a-f]{6} .* dhh/app:latest ruby -v}, output
     end
   end
 
@@ -419,7 +463,7 @@ class CliAppTest < CliTestCase
     stub_stdin_tty do
       run_command("exec", "-i", "ruby -v").tap do |output|
         assert_hook_ran "pre-connect", output
-        assert_match "docker login -u [REDACTED] -p [REDACTED]", output
+        assert_match "docker login -u [REDACTED] --password-stdin < /registry-password", output
         assert_match "Get most recent version available as an image...", output
         assert_match "Launching interactive command with version latest via SSH from new container on 1.1.1.1...", output
       end
@@ -505,6 +549,13 @@ class CliAppTest < CliTestCase
     assert_match "sh -c '\\''docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting --filter ancestor=$(docker image ls --filter reference=dhh/app:latest --format '\\''\\'\\'''\\''{{.ID}}'\\''\\'\\'''\\'') ; docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting'\\'' | head -1 | xargs docker logs --timestamps --follow 2>&1 | grep \"hey\" -C 2", run_command("logs", "--follow", "--grep", "hey", "--grep-options", "-C 2")
   end
 
+  test "logs with follow and since" do
+    SSHKit::Backend::Abstract.any_instance.stubs(:exec)
+      .with("ssh -t root@1.1.1.1 -p 22 'sh -c '\\''docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting --filter ancestor=$(docker image ls --filter reference=dhh/app:latest --format '\\''\\'\\'''\\''{{.ID}}'\\''\\'\\'''\\'') ; docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting'\\'' | head -1 | xargs docker logs --timestamps --since 5m --follow 2>&1'")
+
+    assert_match "sh -c '\\''docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting --filter ancestor=$(docker image ls --filter reference=dhh/app:latest --format '\\''\\'\\'''\\''{{.ID}}'\\''\\'\\'''\\'') ; docker ps --latest --quiet --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting'\\'' | head -1 | xargs docker logs --timestamps --since 5m --follow 2>&1", run_command("logs", "--follow", "--since", "5m")
+  end
+
   test "version" do
     run_command("version").tap do |output|
       assert_match "sh -c 'docker ps --latest --format '\\''{{.Names}}'\\'' --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting --filter ancestor=$(docker image ls --filter reference=dhh/app:latest --format '\\''{{.ID}}'\\'') ; docker ps --latest --format '\\''{{.Names}}'\\'' --filter label=service=app --filter label=destination= --filter label=role=web --filter status=running --filter status=restarting' | head -1 | while read line; do echo ${line#app-web-}; done", output
@@ -585,6 +636,13 @@ class CliAppTest < CliTestCase
         Kamal::Cli::App.start([ *command, "-c", "test/fixtures/deploy_#{config}.yml", *([ "--hosts", host ] if host) ])
       rescue SSHKit::Runner::ExecuteError => e
         raise e unless allow_execute_error
+      end
+    end
+
+    # The way `kamal app ...` is invoked from the command line: Main dispatches to the app subcommand.
+    def run_command_through_main(*command, config: :with_accessories, host: "1.1.1.1")
+      stdouted do
+        Kamal::Cli::Main.start([ "app", *command, "-c", "test/fixtures/deploy_#{config}.yml", *([ "--hosts", host ] if host) ])
       end
     end
 

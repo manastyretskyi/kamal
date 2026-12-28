@@ -3,14 +3,6 @@ class Kamal::Configuration::Validator::Proxy < Kamal::Configuration::Validator
     unless config.nil?
       super
 
-      if config["host"].blank? && config["hosts"].blank? && config["ssl"]
-        error "Must set a host to enable automatic SSL"
-      end
-
-      if (config.keys & [ "host", "hosts" ]).size > 1
-        error "Specify one of 'host' or 'hosts', not both"
-      end
-
       if config["ssl"].is_a?(Hash)
         if config["ssl"]["certificate_pem"].present? && config["ssl"]["private_key_pem"].blank?
           error "Missing private_key_pem setting (required when certificate_pem is present)"
@@ -19,6 +11,14 @@ class Kamal::Configuration::Validator::Proxy < Kamal::Configuration::Validator
         if config["ssl"]["private_key_pem"].present? && config["ssl"]["certificate_pem"].blank?
           error "Missing certificate_pem setting (required when private_key_pem is present)"
         end
+      end
+
+      if config["host"].blank? && config["hosts"].blank? && config["ssl"] && !custom_ssl_certificate?
+        error "Must set a host to enable automatic SSL"
+      end
+
+      if (config.keys & [ "host", "hosts" ]).size > 1
+        error "Specify one of 'host' or 'hosts', not both"
       end
 
       if run_config = config["run"]
@@ -36,6 +36,11 @@ class Kamal::Configuration::Validator::Proxy < Kamal::Configuration::Validator
   end
 
   private
+    def custom_ssl_certificate?
+      ssl = config["ssl"]
+      ssl.is_a?(Hash) && ssl["certificate_pem"].present? && ssl["private_key_pem"].present?
+    end
+
     def ensure_valid_bind_ips(bind_ips)
       bind_ips.present? && bind_ips.each do |ip|
         next if ip =~ Resolv::IPv4::Regex || ip =~ Resolv::IPv6::Regex

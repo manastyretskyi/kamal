@@ -128,7 +128,7 @@ class Kamal::Cli::App < Kamal::Cli::Base
         say "Get most recent version available as an image...", :magenta unless options[:version]
         using_version(version_or_latest) do |version|
           say "Launching interactive command with version #{version} via SSH from new container on #{KAMAL.primary_host}...", :magenta
-          on(KAMAL.primary_host) { execute *KAMAL.registry.login }
+          on(KAMAL.primary_host) { registry_login }
           run_locally do
             exec KAMAL.app(role: KAMAL.primary_role, host: KAMAL.primary_host).execute_in_new_container_over_ssh(cmd, env: env)
           end
@@ -149,7 +149,7 @@ class Kamal::Cli::App < Kamal::Cli::Base
         say "Get most recent version available as an image...", :magenta unless options[:version]
         using_version(version_or_latest) do |version|
           say "Launching command with version #{version} from new container...", :magenta
-          on(KAMAL.app_hosts) { execute *KAMAL.registry.login }
+          on(KAMAL.app_hosts) { registry_login }
 
           on_roles(KAMAL.roles, hosts: KAMAL.app_hosts) do |host, role|
             execute *KAMAL.auditor.record("Executed cmd '#{cmd}' on app version #{version}"), verbosity: :debug
@@ -224,8 +224,8 @@ class Kamal::Cli::App < Kamal::Cli::Base
         role = KAMAL.roles_on(KAMAL.primary_host).first
 
         app = KAMAL.app(role: role, host: host)
-        info app.follow_logs(host: KAMAL.primary_host, container_id: container_id, timestamps: timestamps, lines: lines, grep: grep, grep_options: grep_options)
-        exec app.follow_logs(host: KAMAL.primary_host, container_id: container_id, timestamps: timestamps, lines: lines, grep: grep, grep_options: grep_options)
+        info app.follow_logs(host: KAMAL.primary_host, container_id: container_id, timestamps: timestamps, since: since, lines: lines, grep: grep, grep_options: grep_options)
+        exec app.follow_logs(host: KAMAL.primary_host, container_id: container_id, timestamps: timestamps, since: since, lines: lines, grep: grep, grep_options: grep_options)
       end
     else
       lines = options[:lines].presence || ((since || grep) ? nil : 100) # Default to 100 lines if since or grep isn't set
@@ -243,10 +243,12 @@ class Kamal::Cli::App < Kamal::Cli::Base
   desc "remove", "Remove app containers and images from servers"
   def remove
     modify(lock: true) do
+      run_hook "pre-app-remove"
       stop
       remove_containers
       remove_images
       remove_app_directories
+      run_hook "post-app-remove"
     end
   end
 

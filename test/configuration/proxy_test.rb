@@ -81,6 +81,48 @@ class ConfigurationProxyTest < ActiveSupport::TestCase
     end
   end
 
+  test "ssl with certificate and private key from secrets and no host" do
+    with_test_secrets("secrets" => "CERT_PEM=certificate\nKEY_PEM=private_key") do
+      @deploy[:proxy] = {
+        "ssl" => {
+          "certificate_pem" => "CERT_PEM",
+          "private_key_pem" => "KEY_PEM"
+        }
+      }
+
+      proxy = config.proxy
+      assert_equal [], proxy.hosts
+      assert proxy.custom_ssl_certificate?
+      assert_equal ".kamal/proxy/apps-config/app/tls/cert.pem", proxy.host_tls_cert
+      assert_equal ".kamal/proxy/apps-config/app/tls/key.pem", proxy.host_tls_key
+      assert_equal "/home/kamal-proxy/.apps-config/app/tls/cert.pem", proxy.container_tls_cert
+      assert_equal "/home/kamal-proxy/.apps-config/app/tls/key.pem", proxy.container_tls_key
+    end
+  end
+
+  test "deploy options with custom ssl certificates and no host" do
+    with_test_secrets("secrets" => "CERT_PEM=certificate\nKEY_PEM=private_key") do
+      @deploy[:proxy] = {
+        "ssl" => {
+          "certificate_pem" => "CERT_PEM",
+          "private_key_pem" => "KEY_PEM"
+        }
+      }
+
+      options = config.proxy.deploy_options
+      assert_equal true, options[:tls]
+      assert_equal "/home/kamal-proxy/.apps-config/app/tls/cert.pem", options[:"tls-certificate-path"]
+      assert_equal "/home/kamal-proxy/.apps-config/app/tls/key.pem", options[:"tls-private-key-path"]
+      assert_equal [], options[:host]
+      assert_no_match(/--host/, config.proxy.deploy_command_args(target: "172.1.0.2").join(" "))
+    end
+  end
+
+  test "empty ssl hash with no host" do
+    @deploy[:proxy] = { "ssl" => {} }
+    assert_raises(Kamal::ConfigurationError) { config.proxy.ssl? }
+  end
+
   test "ssl with certificate and no private key" do
     with_test_secrets("secrets" => "CERT_PEM=certificate") do
       @deploy[:proxy] = {
@@ -102,6 +144,32 @@ class ConfigurationProxyTest < ActiveSupport::TestCase
         "host" => "example.com"
       }
       assert_raises(Kamal::ConfigurationError) { config.proxy.ssl? }
+    end
+  end
+
+  test "ssl with certificate and no private key and no host" do
+    with_test_secrets("secrets" => "CERT_PEM=certificate") do
+      @deploy[:proxy] = {
+        "ssl" => {
+          "certificate_pem" => "CERT_PEM"
+        }
+      }
+
+      exception = assert_raises(Kamal::ConfigurationError) { config.proxy.ssl? }
+      assert_equal "proxy: Missing private_key_pem setting (required when certificate_pem is present)", exception.message
+    end
+  end
+
+  test "ssl with private key and no certificate and no host" do
+    with_test_secrets("secrets" => "KEY_PEM=private_key") do
+      @deploy[:proxy] = {
+        "ssl" => {
+          "private_key_pem" => "KEY_PEM"
+        }
+      }
+
+      exception = assert_raises(Kamal::ConfigurationError) { config.proxy.ssl? }
+      assert_equal "proxy: Missing certificate_pem setting (required when private_key_pem is present)", exception.message
     end
   end
 

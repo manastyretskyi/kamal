@@ -44,8 +44,21 @@ module SSHKit
   end
 end
 
+module ArchHelper
+  module_function
+
+  def local_arch
+    Kamal::Utils.docker_arch
+  end
+
+  def remote_arch
+    local_arch == "arm64" ? "amd64" : "arm64"
+  end
+end
+
 class ActiveSupport::TestCase
   include ActiveSupport::Testing::Stream
+  include ArchHelper
   extend Rails::LineFiltering
 
   private
@@ -142,5 +155,12 @@ class SecretAdapterTestCase < ActiveSupport::TestCase
     def stub_ticks_with(command, succeed: true)
       # Sneakily run `false`/`true` after a match to set $? to 1/0
       stub_ticks.with { |c| c == command && (succeed ? `true` : `false`) }
+    end
+
+    # Commands run via capture_command must match argv and env exactly, so a credential
+    # can only be expected in env and an unexpected shell or argv form fails the stub.
+    def stub_command(*argv, env: {}, succeed: true)
+      Kamal::Secrets::Adapters::Base.any_instance.stubs(:capture_command) \
+        .with { |*args, **options| args == argv && options == { env: env } && (succeed ? `true` : `false`) }
     end
 end

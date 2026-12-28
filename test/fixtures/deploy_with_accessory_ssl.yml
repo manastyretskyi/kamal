@@ -1,0 +1,23 @@
+service: app
+image: dhh/app
+servers:
+  web:
+    - "1.1.1.1"
+registry:
+  username: user
+  password: pw
+builder:
+  arch: amd64
+
+accessories:
+  grafana:
+    image: grafana/grafana:latest
+    host: 1.1.1.1
+    proxy:
+      host: grafana.example.com
+      app_port: 3000
+      ssl:
+        certificate_pem: TLS_CERTIFICATE_PEM
+        private_key_pem: TLS_PRIVATE_KEY_PEM
+
+readiness_delay: 0
